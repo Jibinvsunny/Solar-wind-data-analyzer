@@ -16,6 +16,16 @@ Give it a raw solar wind file (starting with NASA OMNI; ACE, WIND and DSCOVR lat
 6. **Add derived parameters**: dynamic pressure, solar-wind electric field (Ey = -V·Bz), IMF clock angle, plasma beta, Alfvén Mach number and the Newell coupling function.
 7. **Save** a cleaned file (CSV or Parquet) and a short quality report (how much data survived each step).
 
+## Getting the data
+
+`scripts/get_omni_1min.py` downloads NASA's OMNI 1-minute files (1995 onward) and keeps 24 columns: IMF, plasma, derived parameters, AE/AL and SYM-H/ASY-H. It writes them in the same fixed-width format as an OMNIWeb "Create file" request (`OMNI_YYYY_RAW.lst`). Years you already have are skipped.
+
+```bash
+cd scripts
+python get_omni_1min.py --check 2008 --out ../data/raw      # compare with a year you already have
+python get_omni_1min.py --start 1995 --end 2026 --out ../data/raw
+```
+
 ## Planned usage
 
 ```bash
@@ -35,6 +45,7 @@ print(report)
 src/swda/        the package (reading, cleaning, quality checks, derived parameters)
 tests/           automated tests
 examples/        notebooks showing the pipeline on real storms
+scripts/         data download helpers
 data/raw/        your downloaded data (not uploaded to GitHub)
 data/processed/  cleaned output (not uploaded to GitHub)
 docs/            notes on data formats and methods
