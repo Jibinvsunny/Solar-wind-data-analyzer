@@ -47,6 +47,16 @@ q = pipeline.process_year("data/raw", 2015, "data/processed")   # one year
 
 For each year this writes the cleaned 1-min table (values + a `*_flag` column per variable + derived parameters), 5-min and 1-hour averages with coverage fractions, a gap catalogue and a quality report. `to_level1()` turns the 1-min table back into measured-only data. Method details: [docs/CLEANING_PLAN.md](docs/CLEANING_PLAN.md).
 
+## Results on OMNI 1-min, 1995–2026
+
+All 32 years (16.8 million minutes) run in about 55 s per year. Plasma speed is measured in 61–87 % of minutes per year (lower in recent years, when Wind plasma alternates with missing minutes); after filling only short gaps it is available in 83–96 % of minutes (2026: data up to NASA's latest update). Spikes removed: 0.02–0.04 % of minutes per variable.
+
+Hourly averages from the pipeline agree with NASA's independently built OMNI2 hourly data (2008–2019, ~100,000 hours): correlation 0.998 for V, 0.993 for |B|, 0.980 for Np, 0.953 for Bz (`scripts/compare_with_omni2.py`).
+
+![17 March 2015 storm](docs/figures/storm_2015_03_17.png)
+
+The 17 March 2015 storm after cleaning: blue dots are interpolated minutes; the shock at 04:45 UT stays sharp because gaps across it are never filled. More: [Halloween 2003](docs/figures/storm_2003_10_halloween.png), [May 2024](docs/figures/storm_2024_05_10.png) (`examples/plot_storm.py`).
+
 ## Project layout
 
 ```
