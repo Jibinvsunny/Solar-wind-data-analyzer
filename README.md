@@ -24,7 +24,12 @@ Give it a raw solar wind file (starting with NASA OMNI; ACE, WIND and DSCOVR lat
 cd scripts
 python get_omni_1min.py --check 2008 --out ../data/raw      # compare with a year you already have
 python get_omni_1min.py --start 1995 --end 2026 --out ../data/raw
+python get_omni_1min.py --start 1995 --end 2026 --out ../data/raw --full   # also keep all 46 NASA columns
 ```
+
+With `--full`, NASA's complete files are kept in `data/raw/full/` (spacecraft IDs, time shift to the bow-shock nose, Vx/Vy/Vz, B in GSE, B RMS, AU, PC(N)); read them with `swda.readers.read_omni_asc()`.
+
+How the data are cleaned, flagged and gap-filled is described in [docs/CLEANING_PLAN.md](docs/CLEANING_PLAN.md).
 
 ## Planned usage
 

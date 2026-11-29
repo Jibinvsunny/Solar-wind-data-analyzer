@@ -21,6 +21,10 @@ Usage:
 
     # 2) download everything that is missing
     python get_omni_1min.py --start 1995 --end 2026 --out "H:\\...\\Raw_Data"
+
+    # 3) also keep NASA's full 46-column files (spacecraft IDs, time shift,
+    #    Vx/Vy/Vz, B in GSE, B RMS, AU, PC(N), ...) in <out>/full/
+    python get_omni_1min.py --start 1995 --end 2026 --out "H:\\...\\Raw_Data" --full
 """
 
 import argparse
@@ -138,6 +142,9 @@ def main(argv=None) -> int:
                    help="Only compare one year you already have, then stop")
     p.add_argument("--keep-asc", action="store_true",
                    help="Keep NASA's full .asc files (about 2-3x larger) after converting")
+    p.add_argument("--full", action="store_true",
+                   help="Also keep NASA's full 46-column files in <out>/full/ "
+                        "(read them with swda.readers.read_omni_asc)")
     args = p.parse_args(argv)
 
     out = Path(args.out)
@@ -148,19 +155,29 @@ def main(argv=None) -> int:
     if args.check:
         return check(args.check, out, tmp_dir)
 
+    full_dir = out / "full"
+    if args.full:
+        full_dir.mkdir(exist_ok=True)
+
     failed = []
     for year in range(args.start, args.end + 1):
         lst = out / f"OMNI_{year}_RAW.lst"
-        if lst.exists() and lst.stat().st_size > 0:
+        full = full_dir / f"omni_min{year}.asc"
+        have_lst = lst.exists() and lst.stat().st_size > 0
+        have_full = full.exists() and full.stat().st_size > 0
+        if have_lst and (have_full or not args.full):
             print(f"{year}: already have {lst.name}, skipping")
             continue
         print(f"{year}:")
         t0 = time.time()
         try:
-            asc = get_asc(year, tmp_dir)
-            rows = convert_file(asc, lst)
-            print(f"  wrote {lst.name} ({rows:,} rows) in {time.time() - t0:.0f} s")
-            if not args.keep_asc:
+            asc = get_asc(year, full_dir if args.full else tmp_dir)
+            if not have_lst:
+                rows = convert_file(asc, lst)
+                print(f"  wrote {lst.name} ({rows:,} rows) in {time.time() - t0:.0f} s")
+            if args.full:
+                print(f"  kept full 46-column file: full/{asc.name}")
+            elif not args.keep_asc:
                 asc.unlink()
         except Exception as err:  # keep going with the next year
             print(f"  FAILED: {err}")
