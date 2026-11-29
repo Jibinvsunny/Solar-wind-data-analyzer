@@ -11,6 +11,6 @@ def test_help_runs():
 
 
 def test_clean_arguments_parse():
-    args = build_parser().parse_args(["clean", "file.dat", "--cadence", "5min"])
-    assert args.path == "file.dat"
-    assert args.cadence == "5min"
+    args = build_parser().parse_args(["clean", "data/raw", "--start", "1995", "--end", "2026", "--out", "data/processed"])
+    assert args.folder == "data/raw"
+    assert (args.start, args.end) == (1995, 2026)

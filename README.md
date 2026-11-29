@@ -2,7 +2,7 @@
 
 A Python pipeline that turns raw solar wind data into a clean, quality-checked dataset ready for statistical and machine-learning analysis.
 
-> **Status:** early development (v0.1 in progress). The pipeline steps below are being built in this order.
+> **Status:** v0.1 — the OMNI 1-min cleaning pipeline works end to end (1995–2026).
 
 ## What it does
 
@@ -31,18 +31,21 @@ With `--full`, NASA's complete files are kept in `data/raw/full/` (spacecraft ID
 
 How the data are cleaned, flagged and gap-filled is described in [docs/CLEANING_PLAN.md](docs/CLEANING_PLAN.md).
 
-## Planned usage
+## Usage
 
 ```bash
-swda clean data/raw/omni2_2015.dat --cadence 1h --out data/processed/omni2_2015_clean.csv
+pip install -e .            # add [parquet] for Parquet output
+swda clean data/raw --start 1995 --end 2026 --out data/processed
 ```
 
 ```python
 from swda import pipeline
+from swda.clean import to_level1
 
-clean, report = pipeline.run("data/raw/omni2_2015.dat", cadence="1h")
-print(report)
+q = pipeline.process_year("data/raw", 2015, "data/processed")   # one year
 ```
+
+For each year this writes the cleaned 1-min table (values + a `*_flag` column per variable + derived parameters), 5-min and 1-hour averages with coverage fractions, a gap catalogue and a quality report. `to_level1()` turns the 1-min table back into measured-only data. Method details: [docs/CLEANING_PLAN.md](docs/CLEANING_PLAN.md).
 
 ## Project layout
 

@@ -14,6 +14,9 @@ carries a flag that says whether it was measured, filled or removed.
 | **L0 raw** | `OMNI_YYYY_RAW.lst` (24 columns) and `full/omni_minYYYY.asc` (46 columns), as downloaded | Reference only |
 | **L1 clean** | Fill values → NaN, bad points flagged and removed, **no interpolation** | Event statistics, superposed epoch analysis |
 | **L2 gap-filled** | L1 with short gaps filled; per-variable flags | Machine learning, spectra, complexity measures (with the mask) |
+
+L1 and L2 are stored in one file: the 1-min output holds the L2 values plus
+the flags, and `swda.clean.to_level1()` sets every flag-1 value back to NaN.
 | **L3 resampled** | 5-min and 1-hour averages with a coverage fraction | Long-term and solar-cycle studies, comparison with OMNI2 hourly |
 
 Flag values (one `<variable>_flag` column per variable, `int8`):
@@ -49,12 +52,21 @@ Limits are wide on purpose so that extreme but real events survive:
 | T | 10³–10⁷ K |
 | \|B\| | 0–200 nT |
 
-Consistency checks: each component \|Bi\| ≤ \|B\| (small tolerance); flow
-pressure ≈ 2×10⁻⁶·Np·V² nPa; plasma beta consistent with Np, T and \|B\|.
+Consistency checks (the whole instrument group is removed for that minute):
+the magnitude of the average field vector cannot exceed the average magnitude
+\|B\| (+5 % + 0.5 nT for rounding); the speed must agree with
+√(Vx² + Vy² + Vz²) (5 % + 10 km/s). A bad V or Np removes the whole plasma
+minute; a bad \|B\| removes the whole IMF minute. Geomagnetic indices have wide
+limits only (e.g. SYM-H −2000 to 500 nT). OMNI's flow pressure is compared with
+2×10⁻⁶·Np·V² and mismatches are reported, not removed.
 
 ### 4. Spikes (flag 4)
-Hampel filter: rolling 15-min median and median absolute deviation (MAD);
-points more than 6 MAD from the median are removed. Each year is padded with a
+Hampel filter on V, Np, T and \|B\| (Np, T, \|B\| in log space): rolling
+15-min median and median absolute deviation (MAD); points more than 6 robust
+sigmas (6 × 1.4826 × MAD) from the median, and more than a minimum deviation
+(15 km/s for V, 25 % for Np and \|B\|, 50 % for T), are removed. A step change
+such as a shock is not removed, because the median follows the step.
+Geomagnetic indices are not spike-filtered: substorm spikes are real. Each year is padded with a
 few hours of the neighbouring years so the window has no edge effects.
 
 ### 5. Gaps: fill only short ones (L2, flag 1)
@@ -66,9 +78,10 @@ few hours of the neighbouring years so the window has no edge effects.
 | > 60 min | Left as NaN, listed as a long gap |
 
 Rules:
-- **No filling across a discontinuity.** If V changes by more than 50 km/s,
-  or Np or \|B\| by more than 30 %, across the gap, it stays empty. Shocks and
-  sheath onsets must not be smeared.
+- **No filling across a discontinuity.** The gap stays empty if, across it,
+  V changes by more than 50 km/s, Np or \|B\| by more than 30 %, T by more
+  than 50 %, a B component by more than 5 nT, SYM-H/ASY by more than 10 nT, or
+  AE/AL/AU by more than 100 nT. Shocks and sheath onsets must not be smeared.
 - Np and T are interpolated in log space (positive, log-normally distributed).
 - Angles are never interpolated; By and Bz are filled and the angle recomputed.
 - No forward-fill, no splines (overshoot).
