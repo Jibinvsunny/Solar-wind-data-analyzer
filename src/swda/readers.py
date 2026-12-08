@@ -6,6 +6,15 @@ and returns a pandas DataFrame with:
   - a UTC DatetimeIndex built from year, day of year, hour and minute,
   - clear column names with units,
   - NASA fill values (9999.99, 99999.9, ...) replaced by NaN.
+
+How this file is organised
+--------------------------
+Section 1  Column list of the 24-column .lst file (names, units, fill values)
+Section 2  replace_fill_values(): NASA fill values -> NaN
+Section 3  read_omni_lst(): read one 24-column .lst file
+Section 4  Column list of NASA's full 46-column .asc file
+Section 5  read_omni_asc(): read one 46-column .asc file
+Section 6  read_omni_years(): read and join several years
 """
 
 from __future__ import annotations
@@ -14,6 +23,23 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+# ============================================================================
+# SECTION 1: Column list of the 24-column OMNI 1-min .lst file
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   The raw file is plain text with no header line: just numbers separated by
+#   spaces. This list tells pandas what each column is. Every entry is a pair
+#   (column name with its unit, NASA fill value). The fill value is the number
+#   NASA writes when there is no measurement for that minute, for example
+#   9999.99 for B or 99999.9 for the speed.
+#
+# How it works:
+#   COLUMN_NAMES is the list of names in file order, used when the file is
+#   read. FILL_VALUES is a dictionary {name: fill value}, used by
+#   replace_fill_values(). The four time columns (year, day of year, hour,
+#   minute) have no fill value.
+# ============================================================================
 
 # (column name, fill value) in file order; time columns have no fill value.
 OMNI_1MIN_COLUMNS = [
@@ -46,6 +72,23 @@ COLUMN_NAMES = [name for name, _ in OMNI_1MIN_COLUMNS]
 FILL_VALUES = {name: fill for name, fill in OMNI_1MIN_COLUMNS if fill is not None}
 
 
+# ============================================================================
+# SECTION 2: Replace NASA fill values by NaN
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   A fill value such as 9999.99 is not a real magnetic field. If it stayed in
+#   the table it would ruin every average and every plot. This function turns
+#   every fill value into NaN ("not a number"), which pandas understands as
+#   "missing" and skips in averages.
+#
+# How it works:
+#   For each column with a known fill value, every number at or above
+#   0.9999 x fill is set to NaN. Using "at or above" instead of "equal to"
+#   also catches rounding (9999.990001) and is safe because the fill value is
+#   always the largest number the field can hold. The original table is not
+#   changed; a copy is returned.
+# ============================================================================
+
 def replace_fill_values(df: pd.DataFrame, fills: dict | None = None) -> pd.DataFrame:
     """Return a copy with every fill value (and anything at or above it) set to NaN.
 
@@ -59,6 +102,24 @@ def replace_fill_values(df: pd.DataFrame, fills: dict | None = None) -> pd.DataF
             out[col] = out[col].astype(float).where(out[col] < fill * 0.9999, np.nan)
     return out
 
+
+# ============================================================================
+# SECTION 3: Read one 24-column .lst file
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   Turns one OMNI_YYYY_RAW.lst file into a pandas DataFrame with one row per
+#   minute, a proper UTC time index and named columns.
+#
+# How it works:
+#   1. pandas reads the whitespace-separated numbers and gives them the names
+#      from Section 1. If the number of columns is wrong, it stops with an error.
+#   2. The time of each row is built from year + (day of year - 1) days +
+#      hours + minutes, in UTC.
+#   3. Fill values are replaced by NaN (Section 2) and the time columns are
+#      dropped, because the time is now the index.
+#   4. Bookkeeping columns (number of points averaged, % interpolated by NASA,
+#      observation time difference) are dropped unless keep_counts=True.
+# ============================================================================
 
 def read_omni_lst(path: str | Path, keep_counts: bool = False) -> pd.DataFrame:
     """Read one OMNI 1-min .lst file into a time-indexed DataFrame.
@@ -84,6 +145,21 @@ def read_omni_lst(path: str | Path, keep_counts: bool = False) -> pd.DataFrame:
         df = df.drop(columns=["n_imf", "n_plasma", "pct_interp", "dt_obs_s"])
     return df
 
+
+# ============================================================================
+# SECTION 4: Column list of NASA's full 46-column .asc file
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   Same idea as Section 1, for NASA's complete file omni_minYYYY.asc. It has
+#   all 46 columns: the spacecraft that measured the IMF and the plasma, the
+#   time shift from the spacecraft to the bow-shock nose, velocity components,
+#   B in GSE and GSM, RMS values, all AE/SYM/ASY indices and PC(N).
+#
+# How it works:
+#   FULL_COLUMN_NAMES and FULL_FILL_VALUES are built from the list exactly as
+#   in Section 1. The layout follows NASA's format description (hroformat.txt,
+#   linked below).
+# ============================================================================
 
 # NASA's full 46-column OMNI 1-min file (omni_minYYYY.asc), described in
 # https://spdf.gsfc.nasa.gov/pub/data/omni/high_res_omni/hroformat.txt
@@ -139,6 +215,20 @@ FULL_COLUMN_NAMES = [name for name, _ in OMNI_1MIN_FULL_COLUMNS]
 FULL_FILL_VALUES = {name: fill for name, fill in OMNI_1MIN_FULL_COLUMNS if fill is not None}
 
 
+# ============================================================================
+# SECTION 5: Read one full 46-column .asc file
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   Reads omni_minYYYY.asc into the same style of table as read_omni_lst(),
+#   but keeps every column. This is the reader the pipeline uses by default.
+#
+# How it works:
+#   _time_index() builds the UTC time of each row from year, day of year, hour
+#   and minute (the same formula as in Section 3). read_omni_asc() reads the
+#   file, builds the index, replaces fill values with the 46-column fill list
+#   and drops the time columns.
+# ============================================================================
+
 def _time_index(raw: pd.DataFrame) -> pd.DatetimeIndex:
     time = (
         pd.to_datetime(raw["year"].astype(str), format="%Y", utc=True)
@@ -162,6 +252,19 @@ def read_omni_asc(path: str | Path) -> pd.DataFrame:
     df.index = index
     return df
 
+
+# ============================================================================
+# SECTION 6: Read several years at once
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   Convenience function: reads OMNI_YYYY_RAW.lst for every year from start to
+#   end and joins them into one table sorted by time.
+#
+# How it works:
+#   It loops over the years, stops with FileNotFoundError if a year is
+#   missing, and joins the yearly tables with pd.concat. Extra keyword
+#   arguments (for example keep_counts=True) are passed on to read_omni_lst().
+# ============================================================================
 
 def read_omni_years(folder: str | Path, start: int, end: int, **kwargs) -> pd.DataFrame:
     """Read and join OMNI_YYYY_RAW.lst files for the years start..end (inclusive)."""

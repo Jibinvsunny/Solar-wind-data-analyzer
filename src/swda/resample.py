@@ -4,6 +4,11 @@ Interpolated values (flag 1) are not used: averages come from level-1 data.
 An average is kept only if enough of its minutes were measured
 (default: at least 4 of 5 minutes, or 30 of 60 minutes); otherwise NaN.
 Each output row carries coverage fractions so users can choose stricter limits.
+
+How this file is organised
+--------------------------
+Section 1  Coverage thresholds and which columns are averaged
+Section 2  resample(): 1-min -> 5-min or 1-hour averages
 """
 
 from __future__ import annotations
@@ -13,6 +18,24 @@ import pandas as pd
 
 from swda import derived
 from swda.clean import FLAGGED, GOOD, to_level1
+
+# ============================================================================
+# SECTION 1: Coverage thresholds and column lists
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   Settings for averaging.
+#
+# How it works:
+#   MIN_FRACTION : share of measured minutes an average needs
+#                  (5-min: 0.8 = 4 of 5 minutes; 1-hour: 0.5 = 30 of 60).
+#   COVERAGE_KEY : for a derived column, which measured columns decide
+#                  whether it has enough data (from derived.INPUTS, plus
+#                  NASA's own derived columns).
+#   RECOMPUTED   : angles and signs. Averaging angles is wrong (the mean of
+#                  350 and 10 degrees is not 180), so they are recomputed
+#                  from the averaged components instead.
+#   SKIP         : bookkeeping and label columns that are not averaged.
+# ============================================================================
 
 MIN_FRACTION = {"5min": 0.8, "1h": 0.5}
 
@@ -29,6 +52,27 @@ RECOMPUTED = ["clock_angle_deg", "cone_angle_deg", "sector", "Bt_nT", "Bs_nT"]
 SKIP = {"sc_imf", "sc_plasma", "n_imf", "n_plasma", "pct_interp", "dt_obs_s",
         "rms_timeshift_s", "rms_pfn", "bartels_rot", "carrington_rot", "doy", "year_frac"}
 
+
+# ============================================================================
+# SECTION 2: resample() - averages from measured data only
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   Turns the cleaned 1-min table into 5-min or 1-hour averages for
+#   statistics and machine learning.
+#
+# How it works:
+#   1. to_level1(): interpolated minutes are removed, so averages use only
+#      measured data. Derived columns are recomputed from these values.
+#   2. For each measured variable, the fraction of measured minutes in every
+#      5-min or 1-hour bin is counted (flag == 0).
+#   3. Every numeric column is averaged per bin.
+#   4. An average is set to NaN when its variable (or, for a derived column,
+#      any of its inputs) has less coverage than MIN_FRACTION.
+#   5. Clock and cone angle, Bt, Bs and sector are recomputed from the
+#      averaged components (see RECOMPUTED).
+#   6. Coverage columns (cov_imf, cov_plasma, cov_density, cov_symh, cov_ae)
+#      and time labels are added, so a user can apply a stricter limit later.
+# ============================================================================
 
 def resample(clean_1min: pd.DataFrame, rule: str = "1h", min_fraction: float | None = None) -> pd.DataFrame:
     """Average a cleaned 1-min table (values + flags) to `rule` ('5min' or '1h')."""

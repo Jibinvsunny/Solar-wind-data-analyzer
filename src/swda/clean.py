@@ -13,6 +13,22 @@ Values with flags 2, 3 and 4 are NaN. Values with flag 1 are interpolated.
 
 The functions work on any table produced by ``swda.readers`` (24 or 46 columns);
 rules for columns that are not present are skipped.
+
+How this file is organised
+--------------------------
+    Section 1  Flag codes and column groups
+    Section 2  Settings: every threshold in one place
+    Step 1     complete_grid(): one row for every minute
+    Step 2     init_flags(): start every flag at 0 (measured) or 2 (missing)
+    Step 3     flag_limits(): physical limits and consistency checks
+    Step 4     flag_spikes(): Hampel spike filter
+    Step 5     fill_short_gaps(): interpolate gaps of 5 minutes or less
+    Section 3  sync_omni_derived() and to_level1()
+    Section 4  clean(): runs all the steps in order
+
+Order used by clean(): Step 1 -> 2 -> 3 -> 4 -> OMNI-derived sync -> Step 5.
+Spikes are removed before gaps are filled, so a spike is never used as the
+end point of an interpolation.
 """
 
 from __future__ import annotations
@@ -21,6 +37,25 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
+
+# ============================================================================
+# SECTION 1: Flag codes and column groups
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   Every measured column (for example V_kms) gets a partner column V_kms_flag
+#   that says what happened to each value. The flag codes (0 to 4) are
+#   defined here, with a short meaning for reports.
+#
+# How it works:
+#   Columns are grouped by the instrument that measures them: IMF (magnetic
+#   field), PLASMA_V (speed and its components), PLASMA (speed, density,
+#   temperature) and INDICES (geomagnetic indices). When a check fails for
+#   one column, the whole group can be removed for that minute, because an
+#   instrument problem usually affects all its outputs. FLAGGED is the list
+#   of every column that gets a flag. OMNI_DERIVED_INPUTS lists, for each of
+#   NASA's own derived columns (flow pressure, Ey, beta, Mach numbers), which
+#   measured columns it was computed from.
+# ============================================================================
 
 GOOD, INTERPOLATED, MISSING, UNPHYSICAL, SPIKE = 0, 1, 2, 3, 4
 FLAG_MEANING = {
@@ -52,6 +87,27 @@ OMNI_DERIVED_INPUTS = {
     "rms_B_vector_nT": ["B_nT"],
 }
 
+
+# ============================================================================
+# SECTION 2: Settings - every threshold in one place
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   All numbers that control the cleaning (limits, spike threshold, longest
+#   gap to fill, largest jump allowed across a gap) live in this one
+#   dataclass, so they are easy to find, report in a paper and change for a
+#   test, without editing the code of the steps.
+#
+# How it works:
+#   - limits: smallest and largest physically possible value per column.
+#     They are wide on purpose, so extreme but real events (big storms,
+#     very fast CMEs) are kept.
+#   - bvec_* / vvec_*: tolerances for the two consistency checks in Step 3.
+#   - spike_*: Hampel filter window (15 min), threshold (6 robust sigmas) and
+#     a minimum deviation per variable; Np, T and |B| are tested in log10.
+#   - max_gap_min, jump_limits, log_interp: rules for Step 5.
+#
+#   Use it like this:  s = Settings(); s.max_gap_min = 3; clean(df, s)
+# ============================================================================
 
 @dataclass
 class Settings:
@@ -129,9 +185,20 @@ class Settings:
     log_interp: tuple = ("Np_cm3", "T_K", "B_nT")
 
 
+# ============================================================================
+# STEP 1: Complete time grid - one row for every minute
 # ----------------------------------------------------------------------------
-# Step 1: complete time grid
-# ----------------------------------------------------------------------------
+# What this section is for:
+#   The raw file can have missing minutes or repeated minutes. Later steps
+#   (rolling windows, gap lengths) assume exactly one row per minute, so the
+#   table is put on a complete 1-minute grid first.
+#
+# How it works:
+#   Duplicate timestamps keep their first row and the table is sorted. Then
+#   pandas reindexes it on a full minute-by-minute range from start to end.
+#   A minute that had no row becomes a row of NaN, so every gap is visible
+#   and has a length.
+# ============================================================================
 
 def complete_grid(df: pd.DataFrame, start=None, end=None) -> pd.DataFrame:
     """One row per minute between start and end (default: first and last row).
@@ -145,6 +212,21 @@ def complete_grid(df: pd.DataFrame, start=None, end=None) -> pd.DataFrame:
     grid = pd.date_range(start, end, freq="1min", name=df.index.name or "time_utc")
     return df.reindex(grid)
 
+
+# ============================================================================
+# STEP 2: Start the quality flags
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   Creates the <name>_flag column for every measured column: 0 where a value
+#   exists, 2 where it is missing in the source (a NASA fill value, already
+#   NaN after the reader, or a minute added in Step 1).
+#
+# How it works:
+#   init_flags() writes the starting flags. _remove() is the small helper the
+#   next steps use to delete values: it sets the chosen columns to NaN where
+#   a mask is True and writes the flag code (3 or 4), but only on values
+#   that existed, so a "missing" flag 2 is never overwritten.
+# ============================================================================
 
 def init_flags(df: pd.DataFrame) -> pd.DataFrame:
     """Add <name>_flag columns: 0 where a value exists, 2 where it is missing."""
@@ -166,9 +248,26 @@ def _remove(df: pd.DataFrame, cols, mask: np.ndarray, flag: int) -> None:
             df.loc[hit, f"{col}_flag"] = flag
 
 
+
+
+# ============================================================================
+# STEP 3: Physical limits and consistency checks (flag 3)
 # ----------------------------------------------------------------------------
-# Step 3: physical limits and consistency
-# ----------------------------------------------------------------------------
+# What this section is for:
+#   Removes values that cannot be real: outside the physical limits in
+#   Settings, or inconsistent with each other within the same minute.
+#
+# How it works:
+#   1. Limits: every column is compared with its (low, high) range. A bad
+#      speed or density removes the whole plasma group for that minute; a
+#      bad |B| removes the whole IMF group; other columns only themselves.
+#   2. IMF consistency: the length of the average field vector
+#      sqrt(Bx^2 + By^2 + Bz^2) can never be larger than the average
+#      magnitude |B| (plus a small tolerance for rounding). If it is, the
+#      IMF minute is removed.
+#   3. Plasma consistency: sqrt(Vx^2 + Vy^2 + Vz^2) must agree with V within
+#      5 % + 10 km/s, otherwise the speed and its components are removed.
+# ============================================================================
 
 def flag_limits(df: pd.DataFrame, s: Settings | None = None) -> pd.DataFrame:
     """Remove values outside physical limits and inconsistent IMF / velocity minutes."""
@@ -200,9 +299,29 @@ def flag_limits(df: pd.DataFrame, s: Settings | None = None) -> pd.DataFrame:
     return out
 
 
+
+
+# ============================================================================
+# STEP 4: Spikes - Hampel filter (flag 4)
 # ----------------------------------------------------------------------------
-# Step 4: spikes (Hampel filter)
-# ----------------------------------------------------------------------------
+# What this section is for:
+#   Removes isolated single-point spikes (instrument glitches) while keeping
+#   real sudden changes such as shocks and stream interfaces.
+#
+# How it works:
+#   For each minute, take the 15 minutes centred on it and compute:
+#     median = the middle value of the window
+#     MAD    = median of |value - median| (a robust spread)
+#   A point is a spike when |value - median| > max(6 x 1.4826 x MAD, min_dev).
+#   1.4826 x MAD equals one standard deviation for normal noise, so 6 means
+#   "six robust sigmas". min_dev stops the filter from flagging tiny wiggles
+#   in very quiet data. Np, T and |B| are tested in log10 space, so the test
+#   works the same way at low and high values.
+#
+#   Why shocks survive: at a step change the median jumps with the step, so
+#   points after the step are close to their own median and are not flagged.
+#   A speed spike also removes Vx, Vy, Vz; a |B| spike removes the whole IMF.
+# ============================================================================
 
 def hampel_mask(x: pd.Series, window: int, nsigma: float, min_dev: float) -> np.ndarray:
     """True where a point deviates from its rolling median by more than
@@ -232,9 +351,29 @@ def flag_spikes(df: pd.DataFrame, s: Settings | None = None) -> pd.DataFrame:
     return out
 
 
+
+
+# ============================================================================
+# STEP 5: Fill short gaps (flag 1)
 # ----------------------------------------------------------------------------
-# Step 5: fill short gaps
-# ----------------------------------------------------------------------------
+# What this section is for:
+#   Fills gaps of 5 minutes or less by straight-line interpolation, so short
+#   dropouts do not break time series. Longer gaps stay NaN (flag 2, 3 or 4).
+#
+# How it works:
+#   _nan_runs() finds every run of consecutive NaN: its start and end index.
+#   For each column, a run is filled only if ALL of these hold:
+#     a. it is at most max_gap_min (5) minutes long;
+#     b. there is a measured value on both sides (gaps at the edges are not
+#        filled);
+#     c. the change across the gap is small (jump_limits): e.g. V may change
+#        by at most 50 km/s, Np by at most a factor 1.3. A bigger change
+#        means a shock or boundary may be inside the gap, and drawing a
+#        straight line across it would invent data.
+#   Np, T and |B| are interpolated in log10 space (straight line in log),
+#   the others in linear space. Filled minutes get flag 1, so they can always
+#   be removed again with to_level1().
+# ============================================================================
 
 def _nan_runs(isnan: np.ndarray):
     """Start (inclusive) and end (exclusive) indices of each run of True."""
@@ -289,6 +428,23 @@ def fill_short_gaps(df: pd.DataFrame, s: Settings | None = None) -> pd.DataFrame
     return out
 
 
+# ============================================================================
+# SECTION 3: Keep NASA's derived columns consistent; measured-only copy
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   sync_omni_derived(): NASA's own derived columns (flow pressure, Ey, beta,
+#   Mach numbers) were computed from the raw inputs. Wherever one of those
+#   inputs was removed or is missing, the derived value is set to NaN too.
+#
+#   to_level1(): returns a copy with every interpolated value (flag 1) set
+#   back to NaN, i.e. measured data only ("level 1"). Averages and gap
+#   statistics use this copy.
+#
+# How it works:
+#   Both work only through the flag columns: a value is kept when the flags
+#   of its inputs are 0 (sync) or when its own flag is not 1 (to_level1).
+# ============================================================================
+
 def sync_omni_derived(df: pd.DataFrame) -> pd.DataFrame:
     """Set OMNI's own derived columns to NaN where any input is not a measured value."""
     out = df.copy()
@@ -311,6 +467,21 @@ def to_level1(df: pd.DataFrame) -> pd.DataFrame:
             out.loc[out[f"{col}_flag"] == INTERPOLATED, col] = np.nan
     return out
 
+
+# ============================================================================
+# SECTION 4: clean() - the whole cleaning in one call
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   The function the pipeline calls. Give it a table from swda.readers and
+#   it returns the cleaned 1-min table: values plus one *_flag column per
+#   measured variable.
+#
+# How it works:
+#   complete_grid -> init_flags -> flag_limits -> flag_spikes ->
+#   sync_omni_derived -> fill_short_gaps. The same Settings object is used
+#   by every step. start and end let the pipeline force the grid to cover
+#   the full year (plus padding) even if the file starts late or ends early.
+# ============================================================================
 
 def clean(df: pd.DataFrame, s: Settings | None = None, start=None, end=None) -> pd.DataFrame:
     """Run steps 1-5 on a table from swda.readers. Returns values + flag columns."""

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Code documentation: every module lists its sections, and every section starts with a banner explaining what it is for and how it works (comments only, no change in behaviour). Jupyter walkthrough notebooks in `notebooks/` that show each section's code and run it on small examples.
 - CIR detector v0 (`swda.events.cir`, `swda cir` command, `docs/CIR_DETECTOR.md`): thesis criteria plus stream-interface signatures, one pass/fail column per criterion; reader for cleaned files over any time range (`swda.events.io`); 7 new tests.
 
 ## v0.1.0 — 8 December 2026

@@ -1,9 +1,35 @@
-"""Command-line entry point: `swda`."""
+"""Command-line entry point: `swda`.
+
+After `pip install -e .` the command `swda` is available in a terminal:
+
+    swda clean <raw folder> --start 1995 --end 2026 --out <output folder>
+    swda cir   <cleaned folder> --start 2015-01-01 --end 2015-12-31 --out cirs.csv
+    swda --version
+
+How this file is organised
+--------------------------
+    Section 1  build_parser(): the commands and their options
+    Section 2  main(): run the chosen command
+"""
 
 import argparse
 
 from swda import __version__
 
+
+# ============================================================================
+# SECTION 1: build_parser() - the commands and their options
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   Describes what can be typed after `swda`, using Python's argparse
+#   module. argparse also writes the help text (`swda clean --help`).
+#
+# How it works:
+#   clean : folder with raw files, --start and --end year, --out folder,
+#           optional --format (parquet or csv.gz).
+#   cir   : folder with cleaned 1-min files, --start and --end day,
+#           --out CSV file, --all to keep rejected candidates too.
+# ============================================================================
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -29,6 +55,20 @@ def build_parser() -> argparse.ArgumentParser:
     cir.add_argument("--all", action="store_true", help="Also keep candidates that fail a required criterion")
     return parser
 
+
+# ============================================================================
+# SECTION 2: main() - run the chosen command
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   Reads the command line and calls the matching Python function.
+#
+# How it works:
+#   clean -> swda.pipeline.run()
+#   cir   -> swda.events.io.load_clean() then swda.events.detect_cirs();
+#            only accepted events are saved unless --all is given.
+#   The modules are imported inside the branches, so `swda --version` starts
+#   fast. main() returns 0 (success), which becomes the exit code.
+# ============================================================================
 
 def main(argv=None) -> int:
     parser = build_parser()

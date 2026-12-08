@@ -35,6 +35,15 @@ d. CIR boundaries: the contiguous hours around the Ptot peak where Ptot stays
 e. SI: the hour of the steepest 3-h temperature increase inside the CIR.
 f. Criteria are evaluated; an event is ``accepted`` when every criterion in
    ``required`` passes. All candidates are returned, accepted or not.
+
+How this file is organised
+--------------------------
+    Section 1  Variables and the list of criteria
+    Section 2  CIRSettings: every threshold in one place
+    Section 3  hourly(): hourly means with a coverage limit   (step a)
+    Section 4  _hss_onsets(): find high-speed streams          (step b)
+    Section 5  _edges(): CIR start and end around the Ptot peak (step d)
+    Section 6  detect_cirs(): the full detector               (steps c-f)
 """
 
 from __future__ import annotations
@@ -45,6 +54,16 @@ import numpy as np
 import pandas as pd
 
 from swda.derived import KB, MU0
+
+# ============================================================================
+# SECTION 1: Variables and the list of criteria
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   HOURLY_VARS are the six quantities the detector works with. CRITERIA is
+#   the list of tests each candidate gets; every test becomes a True/False
+#   column in the output, so the result can be compared test by test with
+#   the thesis catalogue.
+# ============================================================================
 
 HOURLY_VARS = ["V_kms", "Np_cm3", "T_K", "B_nT", "Pdyn_nPa", "Ptot_nPa"]
 
@@ -61,6 +80,19 @@ CRITERIA = [
     "coverage_ok",             # enough data inside the event
 ]
 
+
+# ============================================================================
+# SECTION 2: CIRSettings - every threshold in one place
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   All numbers the detector uses, with the reason for each value in the
+#   comment next to it. Change a value here (or on a CIRSettings object)
+#   to test how sensitive the result is.
+#
+# How it works:
+#   `required` lists the criteria an event must pass to be "accepted". The
+#   other criteria are still computed and reported, but do not decide.
+# ============================================================================
 
 @dataclass
 class CIRSettings:
@@ -88,6 +120,19 @@ class CIRSettings:
         "hss", "speed_rise", "ptot_peak", "b_compression", "duration_ok", "coverage_ok"))
 
 
+# ============================================================================
+# SECTION 3: hourly() - hourly means (algorithm step a)
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   CIRs last about a day, so the detector works on hourly averages; this
+#   also smooths out minute-scale fluctuations.
+#
+# How it works:
+#   Takes V, Np, T, B and the pressures (computing Pdyn and Ptot if they
+#   are missing), averages each hour, and sets an hour to NaN when fewer
+#   than min_coverage x 60 minutes had data.
+# ============================================================================
+
 def hourly(df: pd.DataFrame, min_coverage: float = 0.5) -> pd.DataFrame:
     """Hourly means of the variables the detector needs (NaN if coverage is low)."""
     d = pd.DataFrame(index=df.index)
@@ -101,6 +146,22 @@ def hourly(df: pd.DataFrame, min_coverage: float = 0.5) -> pd.DataFrame:
     g = d.resample("1h")
     return g.mean().where(g.count() / 60.0 >= min_coverage)
 
+
+# ============================================================================
+# SECTION 4: _hss_onsets() - find high-speed streams (step b)
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   A CIR forms where a high-speed stream (HSS) runs into slower wind ahead
+#   of it, so the detector first finds every HSS.
+#
+# How it works:
+#   The hourly speed is smoothed with a 3-hour running mean. Walking through
+#   time: a stream starts when the speed goes above v_hss (500 km/s) and ends
+#   when it falls below v_hss_end (450 km/s). Two thresholds (hysteresis)
+#   stop small wiggles around 500 km/s from starting and ending many streams.
+#   A stream is kept only if it was above 500 km/s for at least
+#   min_hss_hours (6) hours. Returns a list of (onset, end) times.
+# ============================================================================
 
 def _hss_onsets(v: pd.Series, s: CIRSettings) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
     """(onset, end) of every high-speed stream, from the 3-h running-mean speed."""
@@ -122,6 +183,21 @@ def _hss_onsets(v: pd.Series, s: CIRSettings) -> list[tuple[pd.Timestamp, pd.Tim
     return streams
 
 
+# ============================================================================
+# SECTION 5: _edges() - CIR start and end (step d)
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   Finds the start and end of the compressed region around the
+#   total-pressure peak.
+#
+# How it works:
+#   Starting at the peak hour, it walks backwards and forwards while Ptot
+#   stays above edge_factor (1.5) x the background (5-day running median).
+#   Hours with no data do not stop the walk, so a short gap does not cut a
+#   CIR in two, but gap hours at the very edges are trimmed off. Returns
+#   (start, end), with end one hour after the last hour inside.
+# ============================================================================
+
 def _edges(ptot: pd.Series, bg: pd.Series, t_peak, lo, hi, factor):
     """Contiguous hours around t_peak with Ptot >= factor x background, inside [lo, hi]."""
     above = (ptot >= factor * bg) | ptot.isna()          # a short gap does not end the CIR
@@ -140,6 +216,28 @@ def _edges(ptot: pd.Series, bg: pd.Series, t_peak, lo, hi, factor):
         b -= 1
     return seg.index[a], seg.index[b] + pd.Timedelta("1h")
 
+
+# ============================================================================
+# SECTION 6: detect_cirs() - the full detector (steps c to f)
+# ----------------------------------------------------------------------------
+# What this section is for:
+#   Puts everything together and returns one row per CIR candidate.
+#
+# How it works:
+#   For each high-speed stream:
+#     c. slow-wind minimum: the lowest speed in the 72 h before onset;
+#        pressure peak: the highest Ptot between that minimum and 24 h after
+#        onset.
+#     d. edges around the peak (Section 5).
+#     e. stream interface (SI): the hour with the steepest 3-hour rise of
+#        log10(T) inside the CIR.
+#     f. criteria: each test in CRITERIA is computed (speed rise, peaks
+#        compared with background, density drop after the SI, temperature
+#        rise, duration, data coverage) and stored as True/False.
+#   Then n_criteria counts the passed tests, `accepted` is True when all
+#   `required` tests pass, and overlapping candidates are reduced to the one
+#   that passes more criteria.
+# ============================================================================
 
 def detect_cirs(df: pd.DataFrame, settings: CIRSettings | None = None,
                 is_hourly: bool = False) -> pd.DataFrame:
