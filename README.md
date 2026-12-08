@@ -61,6 +61,14 @@ Hourly averages from the pipeline agree with NASA's independently built OMNI2 ho
 
 The 17 March 2015 storm after cleaning: blue dots are interpolated minutes; the shock at 04:45 UT stays sharp because gaps across it are never filled. More: [Halloween 2003](docs/figures/storm_2003_10_halloween.png), [May 2024](docs/figures/storm_2024_05_10.png) (`examples/plot_storm.py`).
 
+## Event detection (in development)
+
+`swda cir` finds corotating interaction regions (CIRs) in the cleaned data, using the criteria of a hand-made catalogue of 290 CIRs (2008–2019) plus standard stream-interface signatures. Each event lists which criteria it passes. Details: [docs/CIR_DETECTOR.md](docs/CIR_DETECTOR.md). Sheath and magnetic-cloud detectors will follow.
+
+```bash
+swda cir data/processed --start 2008-01-01 --end 2019-12-31 --out cirs_2008_2019.csv
+```
+
 ## Project layout
 
 ```

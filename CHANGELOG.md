@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- CIR detector v0 (`swda.events.cir`, `swda cir` command, `docs/CIR_DETECTOR.md`): thesis criteria plus stream-interface signatures, one pass/fail column per criterion; reader for cleaned files over any time range (`swda.events.io`); 7 new tests.
+
 ## v0.1.0 — 8 December 2026
 
 First release: the OMNI 1-minute cleaning pipeline, 1995–2026.

@@ -20,6 +20,13 @@ def build_parser() -> argparse.ArgumentParser:
     clean.add_argument("--out", required=True, help="Output folder")
     clean.add_argument("--format", choices=["parquet", "csv.gz"], help="1-min output format "
                        "(default: parquet if pyarrow is installed, else csv.gz)")
+
+    cir = sub.add_parser("cir", help="Detect CIRs in cleaned 1-min data (detector v0).")
+    cir.add_argument("folder", help="Folder with omni_1min_clean_* files (output of `swda clean`)")
+    cir.add_argument("--start", required=True, help="First day, YYYY-MM-DD")
+    cir.add_argument("--end", required=True, help="Last day, YYYY-MM-DD")
+    cir.add_argument("--out", required=True, help="Output CSV file")
+    cir.add_argument("--all", action="store_true", help="Also keep candidates that fail a required criterion")
     return parser
 
 
@@ -34,6 +41,16 @@ def main(argv=None) -> int:
 
         table = pipeline.run(args.folder, args.start, args.end or args.start, args.out, fmt=args.format)
         print(f"\nDone: {len(table)} year(s). Summary in {args.out}/quality_summary.csv")
+        return 0
+    if args.command == "cir":
+        from swda.events import detect_cirs
+        from swda.events.io import load_clean
+
+        events = detect_cirs(load_clean(args.folder, args.start, args.end))
+        if not args.all and not events.empty:
+            events = events[events["accepted"]]
+        events.to_csv(args.out, index=False)
+        print(f"{len(events)} CIR(s) written to {args.out}")
         return 0
     return 0
 
