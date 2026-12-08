@@ -29,6 +29,8 @@ Flag values (one `<variable>_flag` column per variable, `int8`):
 | 3 | Removed: outside physical limits or inconsistent |
 | 4 | Removed: spike |
 
+A second column per variable, `<variable>_removed` (`int8`), keeps the reason a value was removed: 0 never removed, 3 unphysical or inconsistent, 4 spike. When Step 5 fills the 1-minute hole a removed value left, the flag becomes 1 but `_removed` keeps 3 or 4, so the reason is never lost.
+
 ## Steps (run one year at a time)
 
 ### 1. Read and build a complete time grid

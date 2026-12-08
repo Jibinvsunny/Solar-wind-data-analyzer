@@ -9,6 +9,11 @@ Every measured variable gets a quality flag column ``<name>_flag`` (int8):
     4  removed: spike (Hampel filter)
 
 Values with flags 2, 3 and 4 are NaN. Values with flag 1 are interpolated.
+
+A second int8 column ``<name>_removed`` keeps the reason a measured value was
+removed (0 = never removed, 3 = unphysical/inconsistent, 4 = spike), even after
+Step 5 has filled the hole it left and set its flag to 1. So flag 1 with
+removed 4 reads: "a spike was removed here and the minute was interpolated".
 ``to_level1`` turns a cleaned table back into measured-only data (flag 1 -> NaN).
 
 The functions work on any table produced by ``swda.readers`` (24 or 46 columns);
@@ -19,7 +24,8 @@ How this file is organised
     Section 1  Flag codes and column groups
     Section 2  Settings: every threshold in one place
     Step 1     complete_grid(): one row for every minute
-    Step 2     init_flags(): start every flag at 0 (measured) or 2 (missing)
+    Step 2     init_flags(): start every flag at 0 (measured) or 2 (missing),
+               and every removal reason at 0
     Step 3     flag_limits(): physical limits and consistency checks
     Step 4     flag_spikes(): Hampel spike filter
     Step 5     fill_short_gaps(): interpolate gaps of 5 minutes or less
@@ -219,26 +225,33 @@ def complete_grid(df: pd.DataFrame, start=None, end=None) -> pd.DataFrame:
 # What this section is for:
 #   Creates the <name>_flag column for every measured column: 0 where a value
 #   exists, 2 where it is missing in the source (a NASA fill value, already
-#   NaN after the reader, or a minute added in Step 1).
+#   NaN after the reader, or a minute added in Step 1). Also creates the
+#   <name>_removed column (all 0), which keeps the removal reason for good.
 #
 # How it works:
-#   init_flags() writes the starting flags. _remove() is the small helper the
-#   next steps use to delete values: it sets the chosen columns to NaN where
-#   a mask is True and writes the flag code (3 or 4), but only on values
-#   that existed, so a "missing" flag 2 is never overwritten.
+#   init_flags() writes the starting columns. _remove() is the small helper
+#   the next steps use to delete values: it sets the chosen columns to NaN
+#   where a mask is True and writes the code (3 or 4) into BOTH the flag and
+#   the removed column, but only on values that existed, so a "missing"
+#   flag 2 is never overwritten and the first reason found is the one kept.
+#   Step 5 later changes the flag of a filled minute to 1, but never touches
+#   the removed column, so the reason survives.
 # ============================================================================
 
 def init_flags(df: pd.DataFrame) -> pd.DataFrame:
-    """Add <name>_flag columns: 0 where a value exists, 2 where it is missing."""
+    """Add <name>_flag columns (0 where a value exists, 2 where it is missing)
+    and <name>_removed columns (all 0: nothing removed yet)."""
     out = df.copy()
     for col in FLAGGED:
         if col in out:
             out[f"{col}_flag"] = np.where(out[col].isna(), MISSING, GOOD).astype("int8")
+            out[f"{col}_removed"] = np.zeros(len(out), dtype="int8")
     return out
 
 
 def _remove(df: pd.DataFrame, cols, mask: np.ndarray, flag: int) -> None:
-    """Set cols to NaN where mask, and record flag (only on values that existed)."""
+    """Set cols to NaN where mask, and record the reason in the flag and the
+    removed column (only on values that existed)."""
     for col in cols:
         if col not in df:
             continue
@@ -246,6 +259,8 @@ def _remove(df: pd.DataFrame, cols, mask: np.ndarray, flag: int) -> None:
         if hit.any():
             df.loc[hit, col] = np.nan
             df.loc[hit, f"{col}_flag"] = flag
+            if f"{col}_removed" in df:
+                df.loc[hit, f"{col}_removed"] = flag
 
 
 
@@ -372,7 +387,8 @@ def flag_spikes(df: pd.DataFrame, s: Settings | None = None) -> pd.DataFrame:
 #        straight line across it would invent data.
 #   Np, T and |B| are interpolated in log10 space (straight line in log),
 #   the others in linear space. Filled minutes get flag 1, so they can always
-#   be removed again with to_level1().
+#   be removed again with to_level1(). If the hole was left by a removed
+#   value, its <name>_removed column still says why (3 or 4).
 # ============================================================================
 
 def _nan_runs(isnan: np.ndarray):

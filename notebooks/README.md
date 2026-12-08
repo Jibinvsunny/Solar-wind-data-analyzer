@@ -1,26 +1,25 @@
-# Code walkthrough notebooks
+# Complete code in one notebook
 
-Jupyter notebooks that explain the `swda` code section by section. Each one
-explains a part of the code in words, shows its real source (read from
-`src/swda/`, so it is always up to date) and runs it on a small example with
-a plot.
+[`swda_full_code.ipynb`](swda_full_code.ipynb) contains the complete code of the
+pipeline in one notebook, in the order the data flow through it:
 
-| Notebook | Code it explains |
-|---|---|
-| `00_START_HERE.ipynb` | map of the package, quality flags, how to read any section |
-| `01_reading_and_cleaning.ipynb` | `readers.py`, `clean.py` (Steps 1-5) |
-| `02_derived_and_resampling.ipynb` | `derived.py`, `resample.py` |
-| `03_pipeline_and_real_data.ipynb` | `pipeline.py`, `cli.py`, plus a look at the real cleaned data |
-| `04_cir_detector.ipynb` | `events/cir.py`, `events/io.py` |
+| Part | What it does | File in `src/swda/` |
+|---|---|---|
+| 1 | Reading raw OMNI files | `readers.py` |
+| 2 | Cleaning: flags, limits, spikes, short gaps | `clean.py` |
+| 3 | Derived parameters | `derived.py` |
+| 4 | 5-minute and 1-hour averages | `resample.py` |
+| 5 | Processing whole years and saving the results | `pipeline.py` |
+| 6 | Loading cleaned files for any time range | `load.py` |
+| 7 | The `swda` command-line tool | `cli.py` |
+| 8 | Try it: a fake day with a spike, gaps and a shock; the 17 March 2015 storm | — |
 
-Open them from the repository folder:
+Every section has a text cell explaining what it is for and how it works,
+followed by its code. The notebook runs on its own (numpy, pandas,
+matplotlib): run all cells from the top.
 
-```bash
-cd Solar-wind-data-analyzer
-jupyter notebook notebooks/00_START_HERE.ipynb
-```
-
-The notebooks import the package from `../src`, so nothing has to be
-installed. They need numpy, pandas and matplotlib (all in Anaconda). The
-cells about real data look for the cleaned 1995-2026 files; change the
-`DATA` path at the top of those cells if your files are elsewhere.
+It is made from the package code by `python scripts/make_code_notebooks.py`
+(rerun after any code change). The only difference from the `.py` files:
+imports between the package's files are replaced by the names already defined
+earlier in the notebook. The cells in Part 9 that use real data look for the
+cleaned 1995-2026 files; change `DATA` there if yours are elsewhere.

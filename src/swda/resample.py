@@ -88,7 +88,7 @@ def resample(clean_1min: pd.DataFrame, rule: str = "1h", min_fraction: float | N
     )
     frac = measured.resample(rule).sum() / n_per_bin
 
-    numeric = [c for c in l1.columns if not c.endswith("_flag") and c not in SKIP
+    numeric = [c for c in l1.columns if not c.endswith(("_flag", "_removed")) and c not in SKIP
                and pd.api.types.is_numeric_dtype(l1[c])]
     means = l1[numeric].resample(rule).mean()
 

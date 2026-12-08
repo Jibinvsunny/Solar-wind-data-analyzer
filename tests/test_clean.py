@@ -85,3 +85,16 @@ def test_hourly_needs_enough_measured_minutes():
     assert np.isclose(h["V_kms"].iloc[0], 400.0)
     assert np.isnan(h["V_kms"].iloc[1])
     assert np.isclose(h["cov_plasma"].iloc[1], 20 / 60, atol=1e-3)
+
+
+def test_removal_reason_survives_gap_filling():
+    n = np.full(120, 5.0); n[40] = 40.0          # spike, removed, then its 1-min hole is filled
+    v = np.full(120, 400.0); v[20] = 5000.0      # unphysical speed, removed, then filled
+    out = C.clean(frame(Np_cm3=n, V_kms=v))
+    assert out["Np_cm3_flag"].iloc[40] == C.INTERPOLATED
+    assert out["Np_cm3_removed"].iloc[40] == C.SPIKE
+    assert out["V_kms_flag"].iloc[20] == C.INTERPOLATED
+    assert out["V_kms_removed"].iloc[20] == C.UNPHYSICAL
+    assert out["Np_cm3_removed"].iloc[20] == C.UNPHYSICAL       # the whole plasma minute
+    assert (out["B_nT_removed"] == 0).all()                    # nothing removed from the field
+    assert "Np_cm3_removed" not in resample.resample(derived.add_all(out), "1h")

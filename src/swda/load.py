@@ -1,4 +1,7 @@
-"""Read cleaned 1-min OMNI tables (output of ``swda clean``) for a time range.
+"""Load cleaned 1-min OMNI data (output of the pipeline) for any time range.
+
+Other projects (R2-R6) use this to read the cleaned files without knowing how
+they are split into yearly or monthly files.
 
 Two layouts are understood:
 
@@ -7,9 +10,8 @@ Two layouts are understood:
 
 How this file is organised
 --------------------------
-Section 1  Columns the event detectors need
-Section 2  Read one cleaned file
-Section 3  Find the files that cover a time range, and load them
+Section 1  Read one cleaned file
+Section 2  Find the files that cover a time range, and load them
 """
 
 from __future__ import annotations
@@ -19,21 +21,7 @@ from pathlib import Path
 import pandas as pd
 
 # ============================================================================
-# SECTION 1: Columns the event detectors need
-# ----------------------------------------------------------------------------
-# What this section is for:
-#   Reading all ~100 columns of many years would use a lot of memory, so
-#   only these 12 columns are read by default (speed, density, temperature,
-#   field, pressures, beta and SYM-H).
-# ============================================================================
-
-# Columns the event detectors use (others are skipped to save memory).
-EVENT_COLUMNS = ["time_utc", "V_kms", "Np_cm3", "T_K", "B_nT", "Bx_nT", "By_gsm_nT",
-                 "Bz_gsm_nT", "Pdyn_nPa", "Ptot_nPa", "beta_p", "SYMH_nT"]
-
-
-# ============================================================================
-# SECTION 2: Read one cleaned file
+# SECTION 1: Read one cleaned file
 # ----------------------------------------------------------------------------
 # What this section is for:
 #   Reads one Parquet or csv.gz file written by `swda clean`.
@@ -45,6 +33,8 @@ EVENT_COLUMNS = ["time_utc", "V_kms", "Np_cm3", "T_K", "B_nT", "Bx_nT", "By_gsm_
 # ============================================================================
 
 def _read(path: Path, columns: list[str] | None) -> pd.DataFrame:
+    if columns and "time_utc" not in columns:
+        columns = ["time_utc", *columns]
     if path.suffix == ".parquet":
         df = pd.read_parquet(path)
         df = df.reset_index() if "time_utc" not in df.columns else df
@@ -58,7 +48,7 @@ def _read(path: Path, columns: list[str] | None) -> pd.DataFrame:
 
 
 # ============================================================================
-# SECTION 3: Find the files for a time range, and load them
+# SECTION 2: Find the files for a time range, and load them
 # ----------------------------------------------------------------------------
 # What this section is for:
 #   find_files() lists the files that cover start..end; load_clean() reads
@@ -96,8 +86,12 @@ def find_files(folder: str | Path, start: str, end: str) -> list[Path]:
 
 
 def load_clean(folder: str | Path, start: str, end: str,
-               columns: list[str] | None = EVENT_COLUMNS) -> pd.DataFrame:
-    """Cleaned 1-min data from ``start`` to ``end`` (inclusive), one table."""
+               columns: list[str] | None = None) -> pd.DataFrame:
+    """Cleaned 1-min data from ``start`` to ``end`` (inclusive), one table.
+
+    ``columns``: the columns to read (the time is always included); None reads all.
+    Reading only the columns you need saves a lot of memory over many years.
+    """
     files = find_files(folder, start, end)
     if not files:
         raise FileNotFoundError(f"no omni_1min_clean files in {folder} for {start} to {end}")

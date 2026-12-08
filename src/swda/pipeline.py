@@ -135,8 +135,10 @@ def gap_table(clean_df: pd.DataFrame, min_len: int = 6) -> pd.DataFrame:
 #
 # How it works:
 #   quality() counts the flags 0-4 for every variable and turns them into
-#   percentages: measured, interpolated, missing in the source, removed as
-#   unphysical, removed as spikes, and available after cleaning. It also
+#   percentages: measured, interpolated, missing in the source, and available
+#   after cleaning. Removals (unphysical, spikes) are counted from the
+#   <name>_removed column, so a removed value whose hole was filled later
+#   still counts as removed; "removed, then gap-filled" counts those. It also
 #   counts gaps by length (<=5, 6-60, >60 min), the longest gap, how often
 #   NASA's flow pressure differs by more than 5 % from 2e-6 Np V^2, and how
 #   many minutes came from each spacecraft. quality_markdown() writes the
@@ -152,17 +154,26 @@ def quality(raw_year: pd.DataFrame, clean_df: pd.DataFrame, year: int, source: s
         if f"{var}_flag" not in clean_df:
             continue
         counts = clean_df[f"{var}_flag"].value_counts().reindex(range(5), fill_value=0)
+        # Removals are counted from the <var>_removed column, which keeps the
+        # reason even when the hole was filled later (final flag 1).
+        if f"{var}_removed" in clean_df:
+            removed = clean_df[f"{var}_removed"].to_numpy()
+            n_unphys, n_spike = int((removed == C.UNPHYSICAL).sum()), int((removed == C.SPIKE).sum())
+            n_refilled = int(((removed > 0) & (clean_df[f"{var}_flag"].to_numpy() == C.INTERPOLATED)).sum())
+        else:
+            n_unphys, n_spike, n_refilled = int(counts[3]), int(counts[4]), 0
         starts, ends = C._nan_runs(l1[var].isna().to_numpy())
         lens = ends - starts
         q["variables"][var] = {
             "measured_pct": round(100 * counts[0] / n, 3),
             "interpolated_pct": round(100 * counts[1] / n, 3),
             "missing_in_source_pct": round(100 * counts[2] / n, 3),
-            "removed_unphysical_pct": round(100 * counts[3] / n, 4),
-            "removed_spike_pct": round(100 * counts[4] / n, 4),
+            "removed_unphysical_pct": round(100 * n_unphys / n, 4),
+            "removed_spike_pct": round(100 * n_spike / n, 4),
             "final_available_pct": round(100 * (counts[0] + counts[1]) / n, 3),
-            "removed_unphysical_n": int(counts[3]),
-            "removed_spike_n": int(counts[4]),
+            "removed_unphysical_n": n_unphys,
+            "removed_spike_n": n_spike,
+            "removed_then_filled_n": n_refilled,
             "gaps_short_le5": int((lens <= 5).sum()),
             "gaps_medium_6_60": int(((lens > 5) & (lens <= 60)).sum()),
             "gaps_long_gt60": int((lens > 60).sum()),
@@ -184,12 +195,14 @@ def quality_markdown(q: dict) -> str:
     lines = [f"# Quality report {q['year']}", "",
              f"Source: `{q['source_file']}` — {q['minutes']:,} minutes", "",
              "| Variable | Measured % | Interpolated % | Missing in source % | Removed unphysical | "
-             "Removed spikes | Available after cleaning % | Gaps ≤5 / 6–60 / >60 min | Longest gap (min) |",
-             "|---|---|---|---|---|---|---|---|---|"]
+             "Removed spikes | Removed, then gap-filled | Available after cleaning % | Gaps ≤5 / 6–60 / >60 min | "
+             "Longest gap (min) |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
     for var, v in q["variables"].items():
         lines.append(
             f"| {var} | {v['measured_pct']} | {v['interpolated_pct']} | {v['missing_in_source_pct']} | "
-            f"{v['removed_unphysical_n']} | {v['removed_spike_n']} | {v['final_available_pct']} | "
+            f"{v['removed_unphysical_n']} | {v['removed_spike_n']} | {v.get('removed_then_filled_n', 0)} | "
+            f"{v['final_available_pct']} | "
             f"{v['gaps_short_le5']} / {v['gaps_medium_6_60']} / {v['gaps_long_gt60']} | {v['longest_gap_min']} |")
     if "check_Pdyn_mismatch_gt5pct" in q:
         lines += ["", f"OMNI flow pressure differing >5 % from 2e-6·Np·V²: {q['check_Pdyn_mismatch_gt5pct']} minutes."]
@@ -267,7 +280,7 @@ def process_year(folder: str | Path, year: int, out: str | Path,
 
     # flag columns as small integers, the rest as float
     for c in year_df.columns:
-        if c.endswith("_flag"):
+        if c.endswith(("_flag", "_removed")):
             year_df[c] = year_df[c].astype("int8")
 
     write_table(year_df, out / f"omni_1min_clean_{year}", fmt)

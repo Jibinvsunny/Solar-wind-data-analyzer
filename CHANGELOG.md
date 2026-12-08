@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-- Code documentation: every module lists its sections, and every section starts with a banner explaining what it is for and how it works (comments only, no change in behaviour). Jupyter walkthrough notebooks in `notebooks/` that show each section's code and run it on small examples.
-- CIR detector v0 (`swda.events.cir`, `swda cir` command, `docs/CIR_DETECTOR.md`): thesis criteria plus stream-interface signatures, one pass/fail column per criterion; reader for cleaned files over any time range (`swda.events.io`); 7 new tests.
+- Code documentation: every module lists its sections, and every section starts with a banner explaining what it is for and how it works (comments only, no change in behaviour). The complete code is also in one Jupyter notebook, `notebooks/swda_full_code.ipynb` (one section per cell with its explanation above it, plus a "Try it" part; made by `scripts/make_code_notebooks.py`).
+- New `<variable>_removed` column (int8: 0 never removed, 3 unphysical, 4 spike) keeps the reason a value was removed, even after its 1-minute hole is gap-filled and its flag becomes 1. Quality reports now count removals from this column and add a "removed, then gap-filled" count. **Correction:** reports made with v0.1.0 counted only removals that stayed missing, so they undercount removals (2015: 764 field spikes, not 153; 968 speed spikes, not 117). The cleaned values themselves do not change.
+- New `swda.load.load_clean()`: read the cleaned 1-min files (yearly or monthly) for any time range, optionally only some columns.
+- The CIR detector added on 8 Dec 2026 (`swda.events`, `swda cir`) moved to its own repository, Solar-wind-event-detector (research project R6), which reads the cleaned data made here. This repository is now only the data pipeline.
 
 ## v0.1.0 — 8 December 2026
 
