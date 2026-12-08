@@ -2,7 +2,7 @@
 
 A Python pipeline that turns raw solar wind data into a clean, quality-checked dataset ready for statistical and machine-learning analysis.
 
-> **Status:** v0.1 — the OMNI 1-min cleaning pipeline works end to end (1995–2026).
+> **Status:** v0.1.0 (8 Dec 2026) — the OMNI 1-min cleaning pipeline works end to end (1995–2026). See [CHANGELOG.md](CHANGELOG.md).
 
 ## What it does
 
@@ -15,6 +15,10 @@ Give it a raw solar wind file (starting with NASA OMNI; ACE, WIND and DSCOVR lat
 5. **Resample** to a common cadence (1 min, 5 min or 1 hour).
 6. **Add derived parameters**: dynamic pressure, solar-wind electric field (Ey = -V·Bz), IMF clock angle, plasma beta, Alfvén Mach number and the Newell coupling function.
 7. **Save** a cleaned file (CSV or Parquet) and a short quality report (how much data survived each step).
+
+![Cleaning steps and plasma-speed coverage per year](docs/figures/pipeline_overview.png)
+
+*Top: the cleaning steps. Bottom: share of minutes with plasma speed each year, measured (dark) and after filling short gaps (light). Made with `examples/plot_pipeline_overview.py` from `quality_summary.csv`.*
 
 ## Getting the data
 
